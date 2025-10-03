@@ -359,7 +359,11 @@ begin
       dma_req_o.addr <= engine.src_addr(31 downto 2) & "00";
       dma_req_o.rw   <= '0';
       if (engine.src_type(0) = '0') then -- byte
-        dma_req_o.ben <= onehot_f(engine.src_addr(1 downto 0));
+        if (engine.bswap = '0') then
+          dma_req_o.ben <= onehot_f(engine.src_addr(1 downto 0));
+        else
+          dma_req_o.ben <= onehot_f(not engine.src_addr(1 downto 0));
+        end if;
       else -- word
         dma_req_o.ben <= (others => '1');
       end if;
