@@ -14,6 +14,7 @@ use ieee.numeric_std.all;
 
 library neorv32;
 use neorv32.neorv32_package.all;
+use neorv32.neorv32_bus_lib.all;
 
 entity neorv32_dma is
   generic (
@@ -55,25 +56,6 @@ architecture neorv32_dma_rtl of neorv32_dma is
   constant ctrl_error_c  : natural := 29; -- r/-: bus access error during transfer
   constant ctrl_done_c   : natural := 30; -- r/-: transfer has completed
   constant ctrl_busy_c   : natural := 31; -- r/-: DMA transfer in progress
-
-  -- replicate byte 4 times --
-  function rep4_f(b : std_ulogic_vector(7 downto 0)) return std_ulogic_vector is
-  begin
-    return b & b & b & b;
-  end function rep4_f;
-
-  -- one-hot encoding --
-  function onehot_f(sel : std_ulogic_vector(1 downto 0)) return std_ulogic_vector is
-    variable res_v : std_ulogic_vector(3 downto 0);
-  begin
-    case sel is
-      when "00"    => res_v := "0001";
-      when "01"    => res_v := "0010";
-      when "10"    => res_v := "0100";
-      when others  => res_v := "1000";
-    end case;
-    return res_v;
-  end function onehot_f;
 
   -- control and status register --
   type ctrl_t is record
@@ -329,12 +311,7 @@ begin
     elsif rising_edge(clk_i) then
       if (engine.state = S_READ_RSP) then
         if (engine.src_type(0) = '0') then -- byte
-          case engine.src_addr(1 downto 0) is
-            when "00"   => data_buf <= rep4_f(dma_rsp_i.data( 7 downto  0));
-            when "01"   => data_buf <= rep4_f(dma_rsp_i.data(15 downto  8));
-            when "10"   => data_buf <= rep4_f(dma_rsp_i.data(23 downto 16));
-            when others => data_buf <= rep4_f(dma_rsp_i.data(31 downto 24));
-          end case;
+          data_buf <= align_byte_to_word_f(dma_rsp_i.data, engine.src_addr(1 downto 0));
         else -- word
           data_buf <= dma_rsp_i.data;
         end if;
@@ -380,10 +357,7 @@ begin
     if (engine.bswap = '0') then
       dma_req_o.data <= data_buf;
     else -- swap Endianness
-      dma_req_o.data( 7 downto  0) <= data_buf(31 downto 24);
-      dma_req_o.data(15 downto  8) <= data_buf(23 downto 16);
-      dma_req_o.data(23 downto 16) <= data_buf(15 downto  8);
-      dma_req_o.data(31 downto 24) <= data_buf( 7 downto  0);
+      dma_req_o.data <= byteswap32_f(data_buf);
     end if;
     -- request strobe --
     if (engine.state = S_READ_REQ) or (engine.state = S_WRITE_REQ) then
