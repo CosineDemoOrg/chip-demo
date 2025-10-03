@@ -15,6 +15,9 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
+library neorv32;
+use neorv32.neorv32_bus_lib.all;
+
 entity xbus2axi4_bridge is
   generic (
     BURST_EN  : boolean; -- enable burst transfers
@@ -179,5 +182,15 @@ begin
   -- XBUS response --
   xbus_ack_o    <= xbus_rd_ack or xbus_wr_ack;
   xbus_err_o    <= xbus_rd_err or xbus_wr_err;
+
+  -- Wishbone-B4 (XBUS subset) interface assertions (no functional change)
+  -- ack and err must never be asserted at the same time
+  assert not ((xbus_ack_o = '1') and (xbus_err_o = '1'))
+    report "[NEORV32] XBUS device violation: ACK and ERR asserted simultaneously."
+    severity failure;
+  -- write burst not supported: flag if requested
+  assert not ((xbus_stb_i = '1') and (xbus_we_i = '1') and (xbus_cti_i = "010"))
+    report "[NEORV32] XBUS write-burst not supported by xbus2axi4_bridge."
+    severity warning;
 
 end architecture;

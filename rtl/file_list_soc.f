@@ -1,4 +1,5 @@
 NEORV32_RTL_PATH_PLACEHOLDER/core/neorv32_package.vhd
+NEORV32_RTL_PATH_PLACEHOLDER/lib/neorv32_bus_lib.vhd
 NEORV32_RTL_PATH_PLACEHOLDER/core/neorv32_sys.vhd
 NEORV32_RTL_PATH_PLACEHOLDER/core/neorv32_cpu_decompressor.vhd
 NEORV32_RTL_PATH_PLACEHOLDER/core/neorv32_cpu_frontend.vhd
