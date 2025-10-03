@@ -115,22 +115,27 @@ begin
       ctrl.cdiv   <= (others => '0');
     elsif rising_edge(clk_i) then
       -- bus handshake --
-      bus_rsp_o.ack  <= bus_req_i.stb;
+      bus_rsp_o.ack  <= '0'; -- default: no acknowledge
       bus_rsp_o.err  <= '0';
       bus_rsp_o.data <= (others => '0');
 
-      -- read/write access --
+      -- read/write access and handshake gating --
       if (bus_req_i.stb = '1') then
         if (bus_req_i.rw = '1') then -- write access
           if (bus_req_i.addr(2) = '0') then -- control register
+            bus_rsp_o.ack  <= '1';
             ctrl.enable <= bus_req_i.data(ctrl_en_c);
             ctrl.cpha   <= bus_req_i.data(ctrl_cpha_c);
             ctrl.cpol   <= bus_req_i.data(ctrl_cpol_c);
             ctrl.prsc   <= bus_req_i.data(ctrl_prsc2_c downto ctrl_prsc0_c);
             ctrl.cdiv   <= bus_req_i.data(ctrl_cdiv3_c downto ctrl_cdiv0_c);
+          else -- TX data
+            -- acknowledge only when TX FIFO can accept data
+            bus_rsp_o.ack <= tx_fifo.free;
           end if;
         else -- read access
           if (bus_req_i.addr(2) = '0') then -- control register
+            bus_rsp_o.ack <= '1';
             bus_rsp_o.data(ctrl_en_c)                        <= ctrl.enable;
             bus_rsp_o.data(ctrl_cpha_c)                      <= ctrl.cpha;
             bus_rsp_o.data(ctrl_cpol_c)                      <= ctrl.cpol;
@@ -143,6 +148,8 @@ begin
             bus_rsp_o.data(ctrl_cs_en_c)                     <= rtx_engine.cs_ctrl(3);
             bus_rsp_o.data(ctrl_busy_c)                      <= rtx_engine.busy or tx_fifo.avail;
           else -- RX data
+            -- acknowledge only when RX FIFO has data available
+            bus_rsp_o.ack           <= rx_fifo.avail;
             bus_rsp_o.data(7 downto 0) <= rx_fifo.rdata;
           end if;
         end if;
@@ -177,7 +184,8 @@ begin
   );
 
   tx_fifo.clear <= not ctrl.enable;
-  tx_fifo.we    <= '1' when (bus_req_i.stb = '1') and (bus_req_i.rw = '1') and (bus_req_i.addr(2) = '1') else '0';
+  -- write into TX FIFO only when there is free space (handshake for DMA/autonomous filling)
+  tx_fifo.we    <= '1' when (bus_req_i.stb = '1') and (bus_req_i.rw = '1') and (bus_req_i.addr(2) = '1') and (tx_fifo.free = '1') else '0';
   tx_fifo.wdata <= bus_req_i.data(31) & bus_req_i.data(7 downto 0); -- command/data select & command/data byte
   tx_fifo.re    <= '1' when (rtx_engine.state = "100") else '0';
 
@@ -207,7 +215,8 @@ begin
   rx_fifo.clear <= not ctrl.enable;
   rx_fifo.wdata <= rtx_engine.sreg;
   rx_fifo.we    <= rtx_engine.done;
-  rx_fifo.re    <= '1' when (bus_req_i.stb = '1') and (bus_req_i.rw = '0') and (bus_req_i.addr(2) = '1') else '0';
+  -- read from RX FIFO only when data is available (handshake for DMA/autonomous draining)
+  rx_fifo.re    <= '1' when (bus_req_i.stb = '1') and (bus_req_i.rw = '0') and (bus_req_i.addr(2) = '1') and (rx_fifo.avail = '1') else '0';
 
 
   -- IRQ generator: IRQ if TX FIFO is empty and serial engine is idle --
