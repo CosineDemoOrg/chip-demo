@@ -120,6 +120,14 @@ Source and destination data accesses are configured by a 2-bit selector individu
 Optionally, the controller can automatically swap the logical byte order ("Endianness") of the transferred data
 when the `DMA_CONF_BSWAP` bit is set.
 
+.DMA Byte-Enable Semantics
+[NOTE]
+DMA transfers always use 32-bit bus beats on the internal processor bus. The active byte lanes of a beat are
+encoded by the `ben` signal derived from the aligned address and transfer size:
+`ben = 0001/0010/0100/1000` for 1-byte transfers (depending on `addr[1:0]`),
+`ben = 0011/1100` for 2-byte transfers (half-word; reserved for future use),
+and `ben = 1111` for 4-byte transfers (word). This matches the CPU load/store unit's byte-enable semantics.
+
 
 **Register Map**
 

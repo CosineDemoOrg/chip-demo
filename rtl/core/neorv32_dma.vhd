@@ -75,6 +75,28 @@ architecture neorv32_dma_rtl of neorv32_dma is
     return res_v;
   end function onehot_f;
 
+  -- byte-enable generation:
+  -- size_sel = "00" -> 1-byte, "01" -> 2-byte, "10" -> 4-byte (others reserved)
+  function ben_gen_f(size_sel : std_ulogic_vector(1 downto 0);
+                     addr_lsb : std_ulogic_vector(1 downto 0)) return std_ulogic_vector is
+    variable ben_v : std_ulogic_vector(3 downto 0);
+  begin
+    case size_sel is
+      when "00" => -- 1-byte
+        ben_v := onehot_f(addr_lsb);
+      when "01" => -- 2-byte (half-word)
+        -- match CPU LSU semantics: "0011" for addr(1) = '0', "1100" for addr(1) = '1'
+        if addr_lsb(1) = '0' then
+          ben_v := "0011";
+        else
+          ben_v := "1100";
+        end if;
+      when others => -- "10" -> 4-byte word (default)
+        ben_v := (others => '1');
+    end case;
+    return ben_v;
+  end function ben_gen_f;
+
   -- control and status register --
   type ctrl_t is record
     enable, start, err, done : std_ulogic;
@@ -358,22 +380,24 @@ begin
     if (engine.state = S_READ_REQ) or (engine.state = S_READ_RSP) then -- read access
       dma_req_o.addr <= engine.src_addr(31 downto 2) & "00";
       dma_req_o.rw   <= '0';
-      if (engine.src_type(0) = '0') then -- byte
-        dma_req_o.ben <= onehot_f(engine.src_addr(1 downto 0));
-      else -- word
-        dma_req_o.ben <= (others => '1');
+      -- byte-enable generation for read beat: size derived from source type
+      if (engine.src_type(0) = '0') then -- byte transfer (1 byte)
+        dma_req_o.ben <= ben_gen_f("00", engine.src_addr(1 downto 0));
+      else -- word transfer (4 bytes)
+        dma_req_o.ben <= ben_gen_f("10", engine.src_addr(1 downto 0));
       end if;
     else -- write access
       dma_req_o.addr <= engine.dst_addr(31 downto 2) & "00";
       dma_req_o.rw   <= '1';
-      if (engine.dst_type(0) = '0') then -- byte
+      -- byte-enable generation for write beat: size derived from destination type
+      if (engine.dst_type(0) = '0') then -- byte transfer (1 byte)
         if (engine.bswap = '0') then
-          dma_req_o.ben <= onehot_f(engine.dst_addr(1 downto 0));
+          dma_req_o.ben <= ben_gen_f("00", engine.dst_addr(1 downto 0));
         else
-          dma_req_o.ben <= onehot_f(not engine.dst_addr(1 downto 0));
+          dma_req_o.ben <= ben_gen_f("00", not engine.dst_addr(1 downto 0));
         end if;
-      else -- word
-        dma_req_o.ben <= (others => '1');
+      else -- word transfer (4 bytes)
+        dma_req_o.ben <= ben_gen_f("10", engine.dst_addr(1 downto 0));
       end if;
     end if;
     -- output data alignment --
@@ -390,6 +414,41 @@ begin
       dma_req_o.stb <= '1';
     end if;
   end process bus_control;
+
+  -- pragma translate_off
+  -- Safety checks for DMA byte-enable generation. These are simulation-only
+  -- assertions that verify ben vs. address alignment and transfer size.
+  dma_ben_safety: process(clk_i)
+  begin
+    if rising_edge(clk_i) then
+      -- READ: 1-byte beats
+      if ((engine.state = S_READ_REQ) or (engine.state = S_READ_RSP)) and (engine.src_type(0) = '0') then
+        assert dma_req_o.ben = ben_gen_f("00", engine.src_addr(1 downto 0))
+          report "DMA: ben/read mismatch for 1-byte source access" severity error;
+      end if;
+      -- READ: 4-byte beats
+      if ((engine.state = S_READ_REQ) or (engine.state = S_READ_RSP)) and (engine.src_type(0) = '1') then
+        assert dma_req_o.ben = ben_gen_f("10", engine.src_addr(1 downto 0))
+          report "DMA: ben/read mismatch for 4-byte source access" severity error;
+      end if;
+      -- WRITE: 1-byte beats
+      if (engine.state = S_WRITE_REQ) and (engine.dst_type(0) = '0') then
+        if engine.bswap = '0' then
+          assert dma_req_o.ben = ben_gen_f("00", engine.dst_addr(1 downto 0))
+            report "DMA: ben/write mismatch for 1-byte destination access" severity error;
+        else
+          assert dma_req_o.ben = ben_gen_f("00", not engine.dst_addr(1 downto 0))
+            report "DMA: ben/write mismatch for 1-byte destination access (bswap)" severity error;
+        end if;
+      end if;
+      -- WRITE: 4-byte beats
+      if (engine.state = S_WRITE_REQ) and (engine.dst_type(0) = '1') then
+        assert dma_req_o.ben = ben_gen_f("10", engine.dst_addr(1 downto 0))
+          report "DMA: ben/write mismatch for 4-byte destination access" severity error;
+      end if;
+    end if;
+  end process dma_ben_safety;
+  -- pragma translate_on
 
 
 end neorv32_dma_rtl;
